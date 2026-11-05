@@ -24,7 +24,7 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 SHEET_ID = os.getenv("SHEET_ID", "")
 ALLOWED_IDS = [int(x.strip()) for x in os.getenv("ALLOWED_IDS", "").split(",") if x.strip().isdigit()]
 DEFAULT_ACCOUNT = os.getenv("DEFAULT_ACCOUNT", "💳 Кредитная Сбер")
-DOMAIN_URL = os.getenv("DOMAIN_URL", "")
+WEB_APP_URL = os.getenv("WEB_APP_URL", "")  # Опционально (например, http://IP:8000)
 
 MONTH_SHEETS = {
     1: "Янв", 2: "Фев", 3: "Мар", 4: "Апр", 5: "Май", 6: "Июн",
@@ -59,7 +59,6 @@ INITIAL_RULES = {
     "связь": "Интернет и связь", "интернет": "Интернет и связь"
 }
 
-# --- БАЗА ДАННЫХ САМООБУЧЕНИЯ (SQLite) ---
 DB_PATH = "dictionary.db"
 
 def init_db():
@@ -88,7 +87,6 @@ def save_rule(keyword: str, category: str):
     with sqlite3.connect(DB_PATH) as conn:
         conn.execute("INSERT OR REPLACE INTO rules VALUES (?, ?)", (keyword.lower().strip(), category))
 
-# --- РАБОТА С GOOGLE ТАБЛИЦЕЙ ---
 def get_gspread_client():
     scopes = ["https://www.googleapis.com/auth/spreadsheets", "https://www.googleapis.com/auth/drive"]
     creds_json = os.getenv("GOOGLE_CREDENTIALS_JSON", "")
@@ -108,7 +106,6 @@ def parse_num(val) -> float:
     if "," in s and "." in s:
         s = s.replace(",", "")
     elif "," in s:
-        # Если запятая отделяет тысячи (например 40,000), убираем её
         parts = s.split(",")
         if len(parts[-1]) == 3 and len(parts) > 1:
             s = s.replace(",", "")
@@ -129,7 +126,7 @@ def get_categories_and_accounts():
             accounts.append(r[1].strip())
     categories = []
     for r in vals[2:]:
-        for col_idx in [5, 6, 7]:  # Обязательные, Повседневные, Долги
+        for col_idx in [5, 6, 7]:
             if len(r) > col_idx and r[col_idx].strip():
                 cat = r[col_idx].strip()
                 if cat not in categories:
@@ -139,10 +136,6 @@ def get_categories_and_accounts():
 def add_operation_to_sheet(sheet_name: str, day: int, category: str, account: str, amount: float, note: str, op_type: str = "Расход"):
     sh = get_gspread_client().open_by_key(SHEET_ID)
     ws = sh.worksheet(sheet_name)
-    # Ищем первую пустую строку в блоке Операций (столбцы P:U, индексы 16..21) начиная с 12-й строки
-    col_q = ws.col_values(17)  # Столбец Q (Категория)
-    target_row = max(12, len(col_q) + 1)
-    # Проверяем на всякий случай с 12 строки вниз
     all_vals = ws.get("P12:U200")
     target_row = 12 + len(all_vals)
     for idx, r in enumerate(all_vals):
@@ -178,30 +171,19 @@ def get_dashboard_data(sheet_name: Optional[str] = None):
         "remaining": parse_num(safe_get(1, 6)),
     }
 
-    # Категории (Обязательные F12:I21, Повседневные A24:D35, Долги F24:I35)
     categories_stat = []
     for r in range(11, min(21, len(vals))):
         name = safe_get(r, 6).strip()
         if name:
-            categories_stat.append({
-                "name": name, "group": "Обязательные",
-                "plan": parse_num(safe_get(r, 7)), "fact": parse_num(safe_get(r, 8))
-            })
+            categories_stat.append({"name": name, "group": "Обязательные", "plan": parse_num(safe_get(r, 7)), "fact": parse_num(safe_get(r, 8))})
     for r in range(23, min(35, len(vals))):
         name = safe_get(r, 1).strip()
         if name:
-            categories_stat.append({
-                "name": name, "group": "Повседневные",
-                "plan": parse_num(safe_get(r, 2)), "fact": parse_num(safe_get(r, 3))
-            })
+            categories_stat.append({"name": name, "group": "Повседневные", "plan": parse_num(safe_get(r, 2)), "fact": parse_num(safe_get(r, 3))})
         d_name = safe_get(r, 6).strip()
         if d_name:
-            categories_stat.append({
-                "name": d_name, "group": "Долги",
-                "plan": parse_num(safe_get(r, 7)), "fact": parse_num(safe_get(r, 8))
-            })
+            categories_stat.append({"name": d_name, "group": "Долги", "plan": parse_num(safe_get(r, 7)), "fact": parse_num(safe_get(r, 8))})
 
-    # Счета (Сверка Конец — ищем строку "Сверка (Конец)" в столбце L, индекс 11)
     accounts_stat = []
     sverka_start = None
     for idx, r in enumerate(vals):
@@ -212,46 +194,29 @@ def get_dashboard_data(sheet_name: Optional[str] = None):
         for r in range(sverka_start, min(sverka_start + 12, len(vals))):
             acc_name = safe_get(r, 11).strip()
             if acc_name:
-                accounts_stat.append({
-                    "name": acc_name,
-                    "balance": parse_num(safe_get(r, 12))
-                })
+                accounts_stat.append({"name": acc_name, "balance": parse_num(safe_get(r, 12))})
 
-    # Последние операции (P12:U...)
     operations = []
     for r in range(11, len(vals)):
         cat = safe_get(r, 16).strip()
         amt = safe_get(r, 18).strip()
         if cat or amt:
             operations.append({
-                "row": r + 1,
-                "day": safe_get(r, 15),
-                "category": cat,
-                "account": safe_get(r, 17),
-                "amount": parse_num(amt),
-                "note": safe_get(r, 19),
-                "type": safe_get(r, 20) or "Расход"
+                "row": r + 1, "day": safe_get(r, 15), "category": cat,
+                "account": safe_get(r, 17), "amount": parse_num(amt),
+                "note": safe_get(r, 19), "type": safe_get(r, 20) or "Расход"
             })
     operations.reverse()
 
-    return {
-        "summary": summary,
-        "categories": categories_stat,
-        "accounts": accounts_stat,
-        "operations": operations[:30],
-        "months": list(MONTH_SHEETS.values())
-    }
+    return {"summary": summary, "categories": categories_stat, "accounts": accounts_stat, "operations": operations[:30], "months": list(MONTH_SHEETS.values())}
 
-# --- ПАРСЕР СООБЩЕНИЙ БОТА ---
 def parse_expense_message(text: str):
-    # Ищем сумму (число, возможно с точкой/запятой)
     match = re.search(r"(?<!\d)(\d+(?:[.,]\d{1,2})?)(?!\d)", text)
     if not match:
         return None
     amount = float(match.group(1).replace(",", "."))
     clean_text = (text[:match.start()] + " " + text[match.end():]).strip()
 
-    # Проверяем, указан ли счет в тексте
     chosen_account = DEFAULT_ACCOUNT
     lower_text = clean_text.lower()
     for alias, full_acc in sorted(ACCOUNT_ALIASES.items(), key=lambda x: -len(x[0])):
@@ -265,7 +230,6 @@ def parse_expense_message(text: str):
     keyword = words[0] if words else note.lower()
     return amount, note, keyword, chosen_account
 
-# --- TELEGRAM БОТ ---
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
@@ -277,16 +241,14 @@ async def cmd_start(message: types.Message):
     if not is_allowed(message.from_user.id):
         return
     kb = []
-    if DOMAIN_URL:
-        kb.append([InlineKeyboardButton(text="📊 Открыть Дашборд", web_app=WebAppInfo(url=DOMAIN_URL))])
+    if WEB_APP_URL:
+        kb.append([InlineKeyboardButton(text="📊 Открыть Дашборд", web_app=WebAppInfo(url=WEB_APP_URL))])
     markup = InlineKeyboardMarkup(inline_keyboard=kb) if kb else None
     await message.answer(
         "👋 <b>Бюджет-бот готов!</b>\n\n"
-        "Просто напишите, что купили и за сколько, например:\n"
+        "Напишите, что купили и за сколько:\n"
         "• <code>спар 798</code>\n"
-        "• <code>метро 600 сбер</code>\n"
-        "• <code>кофе 250 тбанк</code>\n\n"
-        "Если слово мне незнакомо, я один раз спрошу категорию и запомню её навсегда.\n"
+        "• <code>метро 600 сбер</code>\n\n"
         "Команда /update — обновить код с GitHub.",
         parse_mode="HTML",
         reply_markup=markup
@@ -298,7 +260,7 @@ async def cmd_update(message: types.Message):
         return
     await message.answer("⏳ Скачиваю свежий код с GitHub...")
     res = subprocess.run(["git", "pull"], capture_output=True, text=True)
-    await message.answer(f"📦 Результат git pull:\n<code>{res.stdout or res.stderr}</code>\n🔄 Перезапускаю сервер...", parse_mode="HTML")
+    await message.answer(f"📦 Результат:\n<code>{res.stdout or res.stderr}</code>\n🔄 Перезапускаю...", parse_mode="HTML")
     os._exit(0)
 
 @dp.message(F.text)
@@ -307,7 +269,7 @@ async def handle_text(message: types.Message):
         return
     parsed = parse_expense_message(message.text)
     if not parsed:
-        await message.answer("Не нашел сумму в сообщении. Напишите, например: <code>спар 798</code>", parse_mode="HTML")
+        await message.answer("Не нашел сумму. Напишите, например: <code>спар 798</code>", parse_mode="HTML")
         return
 
     amount, note, keyword, account = parsed
@@ -316,23 +278,12 @@ async def handle_text(message: types.Message):
     category = find_category_by_text(note)
 
     if category:
-        row_num = await asyncio.to_thread(
-            add_operation_to_sheet, sheet_name, now.day, category, account, amount, note, "Расход"
-        )
-        await message.answer(
-            f"✅ <b>{amount:g} ₽</b> → {category}\n"
-            f"📝 {note} | {account}\n"
-            f"📅 Лист: {sheet_name} (строка {row_num})",
-            parse_mode="HTML"
-        )
+        row_num = await asyncio.to_thread(add_operation_to_sheet, sheet_name, now.day, category, account, amount, note, "Расход")
+        await message.answer(f"✅ <b>{amount:g} ₽</b> → {category}\n📝 {note} | {account}", parse_mode="HTML")
     else:
-        # Слово новое — сохраняем в ожидание и спрашиваем категорию
         cats, _ = await asyncio.to_thread(get_categories_and_accounts)
         with sqlite3.connect(DB_PATH) as conn:
-            cur = conn.execute(
-                "INSERT INTO pending (amount, note, keyword, account, day, sheet_name) VALUES (?, ?, ?, ?, ?, ?)",
-                (amount, note, keyword, account, now.day, sheet_name)
-            )
+            cur = conn.execute("INSERT INTO pending (amount, note, keyword, account, day, sheet_name) VALUES (?, ?, ?, ?, ?, ?)", (amount, note, keyword, account, now.day, sheet_name))
             pending_id = cur.lastrowid
 
         buttons = []
@@ -345,12 +296,7 @@ async def handle_text(message: types.Message):
         if row:
             buttons.append(row)
 
-        await message.answer(
-            f"🤔 Новое понятие: <b>«{keyword}»</b> ({amount:g} ₽, {account}).\n"
-            f"К какой категории его отнести и запомнить?",
-            parse_mode="HTML",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons)
-        )
+        await message.answer(f"🤔 Новое понятие: <b>«{keyword}»</b> ({amount:g} ₽).\nК какой категории отнести?", parse_mode="HTML", reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
 
 @dp.callback_query(F.data.startswith("cat:"))
 async def handle_category_choice(call: types.CallbackQuery):
@@ -363,23 +309,15 @@ async def handle_category_choice(call: types.CallbackQuery):
         cur = conn.execute("SELECT amount, note, keyword, account, day, sheet_name FROM pending WHERE id = ?", (pid,))
         row = cur.fetchone()
         if not row:
-            await call.answer("Запись уже обработана")
+            await call.answer("Уже обработано")
             return
         amount, note, keyword, account, day, sheet_name = row
         conn.execute("DELETE FROM pending WHERE id = ?", (pid,))
 
     save_rule(keyword, chosen_cat)
-    row_num = await asyncio.to_thread(
-        add_operation_to_sheet, sheet_name, day, chosen_cat, account, amount, note, "Расход"
-    )
-    await call.message.edit_text(
-        f"✅ <b>{amount:g} ₽</b> → {chosen_cat}\n"
-        f"🧠 Запомнил: <i>«{keyword}» = {chosen_cat}</i>\n"
-        f"📝 {note} | {account} (строка {row_num})",
-        parse_mode="HTML"
-    )
+    row_num = await asyncio.to_thread(add_operation_to_sheet, sheet_name, day, chosen_cat, account, amount, note, "Расход")
+    await call.message.edit_text(f"✅ <b>{amount:g} ₽</b> → {chosen_cat}\n🧠 Запомнил: <i>«{keyword}» = {chosen_cat}</i>", parse_mode="HTML")
 
-# --- ВЕБ-ПРИЛОЖЕНИЕ (FastAPI) ---
 app = FastAPI()
 
 class OperationInput(BaseModel):
@@ -406,9 +344,7 @@ async def api_dashboard(sheet: Optional[str] = None):
 
 @app.post("/api/operation")
 async def api_add_operation(op: OperationInput):
-    row = await asyncio.to_thread(
-        add_operation_to_sheet, op.sheet_name, op.day, op.category, op.account, op.amount, op.note, op.op_type
-    )
+    row = await asyncio.to_thread(add_operation_to_sheet, op.sheet_name, op.day, op.category, op.account, op.amount, op.note, op.op_type)
     return {"status": "ok", "row": row}
 
 @app.delete("/api/operation/{sheet_name}/{row}")
@@ -427,4 +363,4 @@ async def on_startup():
         asyncio.create_task(dp.start_polling(bot))
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("PORT", 8000)))
+    uvicorn.run(app, host="0.0.0.0", port=8000)
