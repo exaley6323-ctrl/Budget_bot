@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Бюджет" />
+  <title>Мой Бюджет</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen pb-24 font-sans">
+  <!-- Шапка -->
+  <header class="sticky top-0 z-20 bg-slate-900/90 backdrop-blur border-b border-slate-800 px-4 py-3 flex items-center justify-between">
+    <div class="flex items-center gap-2">
+      <span class="text-xl font-bold tracking-tight">💰 Бюджет</span>
+      <select id="monthSelect" onchange="loadData(this.value)" class="bg-slate-800 text-sm rounded-lg px-2.5 py-1 border border-slate-700 outline-none"></select>
+    </div>
+    <button onclick="loadData(currentSheet)" class="text-xs bg-slate-800 hover:bg-slate-700 px-3 py-1.5 rounded-lg border border-slate-700">🔄 Обновить</button>
+  </header>
+
+  <main class="max-w-4xl mx-auto p-4 space-y-6">
+    <!-- Сводные карточки -->
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
+        <div class="text-xs text-slate-400">Потрачено за месяц</div>
+        <div id="statExpense" class="text-lg font-bold text-rose-400 mt-1">—</div>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
+        <div class="text-xs text-slate-400">План расходов</div>
+        <div id="statPlan" class="text-lg font-bold text-slate-200 mt-1">—</div>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
+        <div class="text-xs text-slate-400">Доходы (Факт)</div>
+        <div id="statIncome" class="text-lg font-bold text-emerald-400 mt-1">—</div>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
+        <div class="text-xs text-slate-400">Общий капитал</div>
+        <div id="statNetWorth" class="text-lg font-bold text-sky-400 mt-1">—</div>
+      </div>
+    </div>
+
+    <!-- Экран 1: Дашборд и Категории -->
+    <section id="tab-dashboard" class="space-y-6">
+      <div class="grid md:grid-cols-2 gap-4">
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+          <h2 class="text-sm font-semibold text-slate-300 mb-3">Структура расходов</h2>
+          <div class="h-60 flex items-center justify-center">
+            <canvas id="expenseChart"></canvas>
+          </div>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+          <h2 class="text-sm font-semibold text-slate-300 mb-3">Балансы счетов (Сверка)</h2>
+          <div id="accountsList" class="space-y-2 max-h-60 overflow-y-auto pr-1"></div>
+        </div>
+      </div>
+
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+        <h2 class="text-sm font-semibold text-slate-300 mb-3">Категории: Факт / План</h2>
+        <div id="categoriesList" class="space-y-3"></div>
+      </div>
+    </section>
+
+    <!-- Экран 2: Операции и Добавление -->
+    <section id="tab-operations" class="hidden space-y-6">
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+        <h2 class="text-sm font-semibold text-slate-300 mb-3">➕ Добавить операцию</h2>
+        <form onsubmit="submitOperation(event)" class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          <input id="fAmount" type="number" step="0.01" required placeholder="Сумма, ₽" class="bg-slate-800 rounded-xl px-3 py-2 text-sm border border-slate-700 outline-none" />
+          <input id="fNote" type="text" required placeholder="Описание (спар, кофе...)" class="bg-slate-800 rounded-xl px-3 py-2 text-sm border border-slate-700 outline-none" />
+          <select id="fCategory" class="bg-slate-800 rounded-xl px-3 py-2 text-sm border border-slate-700 outline-none"></select>
+          <select id="fAccount" class="bg-slate-800 rounded-xl px-3 py-2 text-sm border border-slate-700 outline-none"></select>
+          <input id="fDay" type="number" min="1" max="31" required placeholder="День" class="bg-slate-800 rounded-xl px-3 py-2 text-sm border border-slate-700 outline-none" />
+          <button type="submit" class="bg-indigo-600 hover:bg-indigo-500 text-white font-medium rounded-xl px-4 py-2 text-sm">Сохранить</button>
+        </form>
+      </div>
+
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+        <h2 class="text-sm font-semibold text-slate-300 mb-3">Последние записи месяца</h2>
+        <div id="operationsList" class="divide-y divide-slate-800 text-sm"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Нижнее меню (удобно для iPhone) -->
+  <nav class="fixed bottom-0 inset-x-0 bg-slate-900/95 backdrop-blur border-t border-slate-800 flex justify-around py-2.5 z-20">
+    <button onclick="switchTab('dashboard')" id="btn-dashboard" class="flex flex-col items-center text-xs text-indigo-400 font-medium">
+      <span class="text-lg">📊</span><span>Дашборд</span>
+    </button>
+    <button onclick="switchTab('operations')" id="btn-operations" class="flex flex-col items-center text-xs text-slate-400 font-medium">
+      <span class="text-lg">📝</span><span>Операции и Ввод</span>
+    </button>
+  </nav>
+
+  <script>
+    let currentSheet = null;
+    let chartInstance = null;
+    const fmt = (n) => new Intl.NumberFormat('ru-RU').format(Math.round(n)) + ' ₽';
+
+    function switchTab(tab) {
+      document.getElementById('tab-dashboard').classList.toggle('hidden', tab !== 'dashboard');
+      document.getElementById('tab-operations').classList.toggle('hidden', tab !== 'operations');
+      document.getElementById('btn-dashboard').className = `flex flex-col items-center text-xs font-medium ${tab === 'dashboard' ? 'text-indigo-400' : 'text-slate-400'}`;
+      document.getElementById('btn-operations').className = `flex flex-col items-center text-xs font-medium ${tab === 'operations' ? 'text-indigo-400' : 'text-slate-400'}`;
+    }
+
+    async function loadData(sheet = '') {
+      const res = await fetch('/api/dashboard' + (sheet ? `?sheet=${encodeURIComponent(sheet)}` : ''));
+      const data = await res.json();
+      currentSheet = data.summary.sheet;
+
+      const ms = document.getElementById('monthSelect');
+      ms.innerHTML = data.months.map(m => `<option value="${m}" ${m === currentSheet ? 'selected' : ''}>${m}</option>`).join('');
+
+      document.getElementById('statExpense').textContent = fmt(data.summary.expense_fact);
+      document.getElementById('statPlan').textContent = fmt(data.summary.budget_plan);
+      document.getElementById('statIncome').textContent = fmt(data.summary.income_fact);
+      document.getElementById('statNetWorth').textContent = fmt(data.summary.net_worth);
+
+      // Счета
+      document.getElementById('accountsList').innerHTML = data.accounts.map(a => `
+        <div class="flex justify-between items-center bg-slate-800/60 px-3 py-2 rounded-xl text-sm">
+          <span>${a.name}</span>
+          <span class="font-semibold ${a.balance < 0 ? 'text-rose-400' : 'text-emerald-400'}">${fmt(a.balance)}</span>
+        </div>
+      `).join('');
+
+      // Категории
+      const activeCats = data.categories.filter(c => c.plan > 0 || c.fact > 0);
+      document.getElementById('categoriesList').innerHTML = activeCats.map(c => {
+        const pct = c.plan > 0 ? Math.min(100, Math.round((c.fact / c.plan) * 100)) : 100;
+        const barColor = c.plan > 0 && c.fact > c.plan ? 'bg-rose-500' : 'bg-indigo-500';
+        return `
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span class="font-medium">${c.name} <span class="text-slate-500">(${c.group})</span></span>
+              <span><b>${fmt(c.fact)}</b> из ${fmt(c.plan)}</span>
+            </div>
+            <div class="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
+              <div class="${barColor} h-2 rounded-full" style="width:${pct}%"></div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      // График
+      const chartCats = data.categories.filter(c => c.fact > 0);
+      const ctx = document.getElementById('expenseChart').getContext('2d');
+      if (chartInstance) chartInstance.destroy();
+      chartInstance = new Chart(ctx, {
+        type: 'doughnut',
+        data: {
+          labels: chartCats.map(c => c.name),
+          datasets: [{
+            data: chartCats.map(c => c.fact),
+            backgroundColor: ['#6366f1', '#ec4899', '#10b981', '#f59e0b', '#3b82f6', '#8b5cf6', '#14b8a6', '#f43f5e'],
+            borderWidth: 0
+          }]
+        },
+        options: { plugins: { legend: { position: 'right', labels: { color: '#cbd5e1', boxWidth: 12 } } }, maintainAspectRatio: false }
+      });
+
+      // Селекты формы
+      document.getElementById('fCategory').innerHTML = data.all_categories.map(c => `<option value="${c}">${c}</option>`).join('');
+      document.getElementById('fAccount').innerHTML = data.all_accounts.map(a => `<option value="${a}" ${a.includes('Кредитная Сбер') ? 'selected' : ''}>${a}</option>`).join('');
+      document.getElementById('fDay').value = new Date().getDate();
+
+      // Список операций
+      document.getElementById('operationsList').innerHTML = data.operations.map(op => `
+        <div class="py-2.5 flex justify-between items-center">
+          <div>
+            <div class="font-medium">${op.note || op.category} <span class="text-xs text-slate-400">(${op.category})</span></div>
+            <div class="text-xs text-slate-500">${op.day} ${currentSheet} · ${op.account}</div>
+          </div>
+          <div class="flex items-center gap-3">
+            <span class="font-semibold">${fmt(op.amount)}</span>
+            <button onclick="deleteOp('${currentSheet}', ${op.row})" class="text-slate-500 hover:text-rose-400 text-xs">✕</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    async function submitOperation(e) {
+      e.preventDefault();
+      await fetch('/api/operation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sheet_name: currentSheet,
+          day: parseInt(document.getElementById('fDay').value),
+          category: document.getElementById('fCategory').value,
+          account: document.getElementById('fAccount').value,
+          amount: parseFloat(document.getElementById('fAmount').value),
+          note: document.getElementById('fNote').value,
+          op_type: 'Расход'
+        })
+      });
+      document.getElementById('fAmount').value = '';
+      document.getElementById('fNote').value = '';
+      await loadData(currentSheet);
+    }
+
+    async function deleteOp(sheet, row) {
+      if (!confirm('Удалить эту запись из таблицы?')) return;
+      await fetch(`/api/operation/${encodeURIComponent(sheet)}/${row}`, { method: 'DELETE' });
+      await loadData(currentSheet);
+    }
+
+    loadData();
+  </script>
+</body>
+</html>
